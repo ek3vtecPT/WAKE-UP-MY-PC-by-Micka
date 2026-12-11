@@ -54,7 +54,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.Pc
+import pt.micka.wakemypc.data.RemoteMode
 import pt.micka.wakemypc.data.PcStyle
 import pt.micka.wakemypc.wol.Ipv4
 import pt.micka.wakemypc.wol.LocalNetworks
@@ -65,8 +67,9 @@ import pt.micka.wakemypc.wol.MacAddress
 @Composable
 fun PcEditScreen(
     initial: Pc,
+    initialWebhook: String,
     isNew: Boolean,
-    onSave: (Pc) -> Unit,
+    onSave: (Pc, String) -> Unit,
     onCancel: () -> Unit,
 ) {
     var nome by rememberSaveable { mutableStateOf(initial.name) }
@@ -80,6 +83,10 @@ fun PcEditScreen(
     var host by rememberSaveable { mutableStateOf(initial.host) }
     var secureOn by rememberSaveable { mutableStateOf(initial.secureOn) }
     var favorito by rememberSaveable { mutableStateOf(initial.favorite) }
+    var modoRemoto by rememberSaveable { mutableStateOf(initial.remoteMode) }
+    var remoteHost by rememberSaveable { mutableStateOf(initial.remoteHost) }
+    var remotePort by rememberSaveable { mutableStateOf(initial.remotePort.toString()) }
+    var webhook by rememberSaveable { mutableStateOf(initialWebhook) }
     var tentouGuardar by rememberSaveable { mutableStateOf(false) }
 
     // Validação (os erros só aparecem depois de tentar guardar, ou se o campo já tiver texto inválido).
@@ -91,7 +98,10 @@ fun PcEditScreen(
     }
     val erroBroadcast = if (!autoBroadcast && !Ipv4.isValid(broadcast)) "Broadcast inválido (ex.: 192.168.1.255)" else null
     val erroSecureOn = if (secureOn.isNotBlank() && !MacAddress.isValid(secureOn)) "São 6 bytes (ex.: 01:02:03:04:05:06)" else null
-    val valido = listOf(erroNome, erroMac, erroBroadcast, erroSecureOn).all { it == null }
+    val erroRemoteHost = if (modoRemoto == RemoteMode.ROUTER && remoteHost.isBlank()) "Indica o IP público ou o DDNS" else null
+    val erroRemotePort = if (modoRemoto == RemoteMode.ROUTER && remotePort.toIntOrNull() !in 1..65535) "Porta entre 1 e 65535" else null
+    val erroWebhook = if (modoRemoto == RemoteMode.HOME_ASSISTANT && !webhookValido(webhook)) "URL https://… do webhook do Home Assistant" else null
+    val valido = listOf(erroNome, erroMac, erroBroadcast, erroSecureOn, erroRemoteHost, erroRemotePort, erroWebhook).all { it == null }
 
     val contexto = LocalContext.current
     val redeAtual = remember { LocalNetworks.current(contexto) }
@@ -112,7 +122,13 @@ fun PcEditScreen(
                 host = host.trim(),
                 secureOn = secureOn.takeIf { it.isNotBlank() }?.let { MacAddress.normalize(it) } ?: "",
                 favorite = favorito,
-            )
+                remoteMode = modoRemoto,
+                remoteHost = remoteHost.trim(),
+                remotePort = remotePort.toIntOrNull() ?: 9,
+                // Sem modo remoto, o cartão volta ao automático.
+                forceMode = if (modoRemoto == RemoteMode.NONE) ForceMode.AUTO else initial.forceMode,
+            ),
+            webhook.trim(),
         )
     }
 
@@ -247,6 +263,60 @@ fun PcEditScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            Secao("Fora de casa")
+            Text(
+                "Quando não estás no Wi-Fi de casa, a app usa este modo. Vê a Ajuda para configurar o router ou o Home Assistant.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    RemoteMode.NONE to "Desligado",
+                    RemoteMode.ROUTER to "Router",
+                    RemoteMode.HOME_ASSISTANT to "Home Assistant",
+                ).forEach { (modo, texto) ->
+                    FilterChip(selected = modoRemoto == modo, onClick = { modoRemoto = modo }, label = { Text(texto) })
+                }
+            }
+            when (modoRemoto) {
+                RemoteMode.ROUTER -> {
+                    OutlinedTextField(
+                        value = remoteHost,
+                        onValueChange = { remoteHost = it },
+                        label = { Text("IP público ou DDNS") },
+                        placeholder = { Text("micka.duckdns.org") },
+                        singleLine = true,
+                        isError = tentouGuardar && erroRemoteHost != null,
+                        supportingText = { if (tentouGuardar && erroRemoteHost != null) Text(erroRemoteHost) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = remotePort,
+                        onValueChange = { v -> remotePort = v.filter(Char::isDigit).take(5) },
+                        label = { Text("Porta UDP reencaminhada no router") },
+                        singleLine = true,
+                        isError = erroRemotePort != null,
+                        supportingText = { Text(erroRemotePort ?: "A porta externa que reencaminhaste para o broadcast da rede") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                RemoteMode.HOME_ASSISTANT -> OutlinedTextField(
+                    value = webhook,
+                    onValueChange = { webhook = it },
+                    label = { Text("URL do webhook") },
+                    placeholder = { Text("https://…/api/webhook/acordar_pc") },
+                    isError = mostrar(erroWebhook, webhook),
+                    supportingText = {
+                        Text(if (mostrar(erroWebhook, webhook)) erroWebhook!! else "Guardado cifrado no telemóvel 🔒")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                RemoteMode.NONE -> Unit
+            }
+
             Secao("Avançado")
             OutlinedTextField(
                 value = secureOn,
@@ -269,6 +339,16 @@ fun PcEditScreen(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+private fun webhookValido(url: String): Boolean {
+    val u = url.trim()
+    if (!u.startsWith("https://", ignoreCase = true)) return false
+    return try {
+        java.net.URL(u).host.isNotBlank()
+    } catch (_: Exception) {
+        false
     }
 }
 

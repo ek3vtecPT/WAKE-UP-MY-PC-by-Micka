@@ -13,15 +13,15 @@ App Android pequena e rápida para **acordar PCs por Wake-on-LAN** com um toque 
 |---|---|---|
 | **1.0** | Lista de PCs (adicionar, editar, duplicar, apagar, reordenar), acordar em casa, estado ligado/desligado, build no GitHub Actions | ✅ |
 | **1.01** | Widget (Glance), tile nas Definições Rápidas, atalhos da app | ✅ |
-| 1.02 | Fora de casa (router + Home Assistant), importar/exportar JSON, ecrã Ajuda, escolha de tema | por fazer |
+| **1.02** | Fora de casa (router + Home Assistant), importar/exportar JSON, ecrã Ajuda, escolha de tema | ✅ |
 
 ## Descarregar o APK
 
 1. Vai a **Actions → Build APK** e abre a execução mais recente (verde ✅).
-2. Em **Artifacts**, descarrega `WakeMyPC-v1.01` (é um `.zip` com o APK).
-3. Para uma versão "oficial", cria uma tag (`git tag v1.0 && git push origin v1.0`): o Actions cria uma **Release** com o APK anexado.
+2. Em **Artifacts**, descarrega `WakeMyPC-v1.02` (é um `.zip` com o APK).
+3. Para uma versão "oficial", cria uma tag (`git tag v1.02 && git push origin v1.02`): o Actions cria uma **Release** com o APK anexado.
 
-Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.01-debug.apk`), que se instala normalmente.
+Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.02-debug.apk`), que se instala normalmente.
 
 ## Como funciona
 
@@ -38,6 +38,78 @@ Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.01-debug.apk
 - **Atalhos da app:** pressão longa no ícone da app → um atalho por PC favorito (até 4). Abre a app e acorda o PC com o progresso visível.
 
 Marca os favoritos no menu ⋮ de cada cartão ou no ecrã de edição.
+
+## Fora de casa (v1.02)
+
+Cada PC pode ter um modo **fora de casa**: *Router* ou *Home Assistant* (no ecrã de edição, secção "Fora de casa").
+
+**Como a app escolhe:** se estiveres no Wi-Fi de casa, envia em casa; senão, usa o modo remoto. "Estar em casa" é decidido assim:
+1. se configuraste o nome do Wi-Fi de casa (Definições) **e** o Android o deixar ler, compara o nome;
+2. senão, vê se o IP do PC (ou o broadcast manual) está na mesma sub-rede do telemóvel.
+
+Nota: desde o Android 8.1, o nome do Wi-Fi só é visível a apps com permissão de localização, que esta app não pede. Por isso, na prática, o critério usado é quase sempre a sub-rede; põe o IP do PC no campo "IP ou nome do PC".
+
+No cartão, o rótulo **Modo** força o comportamento: automático → sempre em casa → sempre fora.
+
+### Modo Home Assistant (recomendado)
+
+O telemóvel chama um **webhook** do Home Assistant e é o HA que envia o pacote dentro de casa. Funciona com qualquer router.
+
+1. Ativa a integração **Wake on LAN**. Nas versões recentes, adiciona-a em *Definições → Dispositivos e serviços*; nas antigas, junta `wake_on_lan:` ao `configuration.yaml` e reinicia.
+2. Cria a automação (*Definições → Automações → ⋮ → Editar em YAML*):
+
+```yaml
+alias: Acordar PC do escritório (Wake My PC)
+description: Chamado pela app Wake My PC
+triggers:
+  - trigger: webhook
+    webhook_id: acordar_pc_escritorio   # usa um nome difícil de adivinhar
+    allowed_methods:
+      - POST
+    local_only: false                   # obrigatório para funcionar fora de casa
+actions:
+  - action: wake_on_lan.send_magic_packet
+    data:
+      mac: "AA:BB:CC:DD:EE:FF"
+      broadcast_address: 192.168.1.255
+      broadcast_port: 9
+mode: single
+```
+
+Em versões do HA anteriores a 2024.10, usa `trigger:`/`platform: webhook` e `action:`/`service:` em vez de `triggers:`/`trigger:` e `actions:`/`action:`.
+
+3. O URL é `https://<o-teu-endereço-do-HA>/api/webhook/acordar_pc_escritorio`. Por exemplo, com Nabu Casa fica `https://xxxx.ui.nabu.casa/api/webhook/…`; com DuckDNS fica `https://micka.duckdns.org:8123/api/webhook/…`.
+4. Na app: edita o PC → Fora de casa → **Home Assistant** → cola o URL. Fica guardado **cifrado** (AES-GCM com chave no Android Keystore) e nunca vai para logs. Só tem de ser `https://`.
+
+O `webhook_id` funciona como uma password: quem o souber consegue acordar o PC. Usa um nome longo e aleatório.
+
+### Modo router
+
+A app envia o pacote para o teu **IP público ou DDNS**, numa porta UDP que o router reencaminha para dentro de casa.
+
+1. **DDNS:** cria um nome gratuito (ex.: `micka.duckdns.org` no DuckDNS) e configura o router, ou o Home Assistant/um PC, para o manter atualizado.
+2. **Router Vodafone** (ex.: Vodafone Power Station): entra em `http://192.168.1.1` → *Definições avançadas* / *Internet* → **Port Mapping** (reencaminhamento de portas). Cria uma regra UDP: porta externa (ex.: `9`, ou outra como `40009`) → IP interno `192.168.1.255` (broadcast), porta `9`.
+3. Na app: edita o PC → Fora de casa → **Router** → DDNS e porta externa.
+
+**Limites:**
+- A maioria dos routers (incluindo vários da Vodafone) **não aceita o broadcast** como destino.
+- Se reencaminhares para o IP do PC, só funciona pouco tempo depois de o desligares, enquanto o router se "lembra" do MAC (tabela ARP).
+- Alguns operadores usam CG-NAT e aí nenhum reencaminhamento funciona.
+
+Em qualquer destes casos, usa o **modo Home Assistant**.
+
+## Importar / exportar
+
+Em *⋮ → Definições e cópias*:
+- **Exportar** guarda um ficheiro `wakemypc-pcs.json`;
+- **Partilhar** envia esse JSON por outra app;
+- **Importar** lê um ficheiro.
+
+Os URLs dos webhooks só vão no ficheiro se marcares a opção, e nesse caso ficam em texto simples. Ao importar, os PCs com o mesmo `id` são atualizados e os novos juntam-se no fim.
+
+## Tema
+
+Claro/escuro automático. Por defeito usa as cores do sistema (Material You, Android 12+). Nas Definições podes trocar para o azul da app `#2563EB`.
 
 ## Preparar o PC (Windows)
 
@@ -94,7 +166,10 @@ app/src/main/java/pt/micka/wakemypc/
 ├── MainActivity.kt          # única Activity: lista ↔ edição
 ├── data/
 │   ├── Pc.kt                # modelo do PC + emojis/cores
-│   └── PcRepository.kt      # DataStore (JSON)
+│   ├── PcRepository.kt      # DataStore (JSON)
+│   ├── Settings.kt          # definições (tema, Wi-Fi de casa)
+│   ├── SecretStore.kt       # URLs dos webhooks cifrados (Android Keystore)
+│   └── Backup.kt            # formato de importação/exportação
 ├── widget/WakeWidget.kt     # widget Glance + ação "Acordar"
 ├── tile/WakeTileService.kt  # tile das Definições Rápidas
 ├── shortcuts/Shortcuts.kt   # atalhos da app (pressão longa no ícone)
@@ -103,14 +178,17 @@ app/src/main/java/pt/micka/wakemypc/
 │   ├── MagicPacket.kt       # montagem do pacote
 │   ├── Ipv4.kt              # máscaras e broadcast
 │   ├── LocalNetwork.kt      # rede Wi-Fi/cabo atual
-│   ├── Waker.kt             # valida o PC e envia (partilhado por todos)
+│   ├── Waker.kt             # escolhe casa/router/HA e envia (partilhado por todos)
+│   ├── Home.kt              # "estou em casa?" (SSID ou sub-rede)
 │   ├── WolSender.kt         # envio UDP
 │   └── StatusChecker.kt     # ligado/desligado (TCP + ping)
 └── ui/
     ├── MainViewModel.kt
     ├── PcListScreen.kt
     ├── PcEditScreen.kt
+    ├── SettingsScreen.kt    # tema, Wi-Fi de casa, importar/exportar
+    ├── HelpScreen.kt        # guia do PC e fora de casa
     └── theme/Theme.kt
 ```
 
-Testes unitários em `app/src/test` (pacote, MAC e broadcast): `./gradlew testDebugUnitTest`.
+Testes unitários em `app/src/test` (pacote, MAC, broadcast e formato de exportação): `./gradlew testDebugUnitTest`.

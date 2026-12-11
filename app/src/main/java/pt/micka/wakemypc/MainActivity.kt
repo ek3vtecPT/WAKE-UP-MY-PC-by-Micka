@@ -2,26 +2,31 @@ package pt.micka.wakemypc
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.viewModels
-import pt.micka.wakemypc.shortcuts.Shortcuts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pt.micka.wakemypc.data.Pc
+import pt.micka.wakemypc.shortcuts.Shortcuts
+import pt.micka.wakemypc.ui.HelpScreen
 import pt.micka.wakemypc.ui.MainViewModel
 import pt.micka.wakemypc.ui.PcEditScreen
 import pt.micka.wakemypc.ui.PcListScreen
+import pt.micka.wakemypc.ui.SettingsScreen
 import pt.micka.wakemypc.ui.theme.WakeMyPcTheme
 
-/** Única Activity. A "navegação" é só lista ↔ edição, por isso basta um estado. */
+/**
+ * Única Activity. A "navegação" é um simples estado com o ecrã atual:
+ * lista, edição de um PC, definições ou ajuda.
+ */
 class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
@@ -32,36 +37,44 @@ class MainActivity : ComponentActivity() {
         // Só na primeira criação: uma rotação não deve voltar a acordar o PC.
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
-            WakeMyPcTheme {
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            WakeMyPcTheme(materialYou = settings.materialYou) {
                 val pcs by vm.pcs.collectAsStateWithLifecycle()
 
-                // null = lista; NOVO = PC novo; outro valor = id do PC a editar.
-                var editar by rememberSaveable { mutableStateOf<String?>(null) }
+                // LISTA, DEFINICOES, AJUDA, NOVO ou "editar:<id>".
+                var ecra by rememberSaveable { mutableStateOf(LISTA) }
+                val voltar = { ecra = LISTA }
+                if (ecra != LISTA) BackHandler(onBack = voltar)
 
-                val emEdicao = editar
-                if (emEdicao == null) {
-                    PcListScreen(
+                when {
+                    ecra == LISTA -> PcListScreen(
                         vm = vm,
-                        onAdd = { editar = NOVO },
-                        onEdit = { editar = it.id },
+                        onAdd = { ecra = NOVO },
+                        onEdit = { ecra = EDITAR + it.id },
+                        onSettings = { ecra = DEFINICOES },
+                        onHelp = { ecra = AJUDA },
                     )
-                } else {
-                    val novo = remember(emEdicao) { Pc() }
-                    val pc = if (emEdicao == NOVO) novo else pcs?.firstOrNull { it.id == emEdicao }
-                    BackHandler { editar = null }
-                    if (pc == null) {
-                        // O PC deixou de existir (ex.: apagado): volta à lista.
-                        if (pcs != null) LaunchedEffect(Unit) { editar = null }
-                    } else {
-                        PcEditScreen(
-                            initial = pc,
-                            isNew = emEdicao == NOVO,
-                            onSave = {
-                                vm.save(it)
-                                editar = null
-                            },
-                            onCancel = { editar = null },
-                        )
+                    ecra == DEFINICOES -> SettingsScreen(vm = vm, onBack = voltar)
+                    ecra == AJUDA -> HelpScreen(onBack = voltar)
+                    else -> {
+                        val novo = remember(ecra) { Pc() }
+                        val pc = if (ecra == NOVO) novo else pcs?.firstOrNull { it.id == ecra.removePrefix(EDITAR) }
+                        if (pc == null) {
+                            // O PC deixou de existir (ex.: apagado): volta à lista.
+                            if (pcs != null) LaunchedEffect(Unit) { voltar() }
+                        } else {
+                            val webhook = remember(pc.id) { vm.webhookFor(pc.id) }
+                            PcEditScreen(
+                                initial = pc,
+                                initialWebhook = webhook,
+                                isNew = ecra == NOVO,
+                                onSave = { editado, url ->
+                                    vm.save(editado, url)
+                                    voltar()
+                                },
+                                onCancel = voltar,
+                            )
+                        }
                     }
                 }
             }
@@ -80,6 +93,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val NOVO = "__novo__"
+        const val LISTA = "lista"
+        const val DEFINICOES = "definicoes"
+        const val AJUDA = "ajuda"
+        const val NOVO = "novo"
+        const val EDITAR = "editar:"
     }
 }

@@ -22,12 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,7 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.Pc
+import pt.micka.wakemypc.data.RemoteMode
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -77,6 +82,8 @@ fun PcListScreen(
     vm: MainViewModel,
     onAdd: () -> Unit,
     onEdit: (Pc) -> Unit,
+    onSettings: () -> Unit,
+    onHelp: () -> Unit,
 ) {
     val pcs by vm.pcs.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
@@ -102,6 +109,24 @@ fun PcListScreen(
                 actions = {
                     IconButton(onClick = vm::refreshAll) {
                         Icon(Icons.Default.Refresh, contentDescription = "Atualizar estado")
+                    }
+                    var menuTopo by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuTopo = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                        }
+                        DropdownMenu(expanded = menuTopo, onDismissRequest = { menuTopo = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Definições e cópias") },
+                                leadingIcon = { Icon(Icons.Default.Settings, null) },
+                                onClick = { menuTopo = false; onSettings() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Ajuda") },
+                                leadingIcon = { Icon(Icons.Default.Info, null) },
+                                onClick = { menuTopo = false; onHelp() },
+                            )
+                        }
                     }
                 },
                 scrollBehavior = scroll,
@@ -137,6 +162,7 @@ fun PcListScreen(
                     onDuplicate = { vm.duplicate(it) },
                     onDelete = { aApagar = it },
                     onToggleFavorite = { vm.toggleFavorite(it) },
+                    onCycleMode = { vm.cycleForceMode(it) },
                     onReorder = { vm.reorder(it) },
                 )
             }
@@ -168,6 +194,7 @@ private fun PcList(
     onDuplicate: (Pc) -> Unit,
     onDelete: (Pc) -> Unit,
     onToggleFavorite: (Pc) -> Unit,
+    onCycleMode: (Pc) -> Unit,
     onReorder: (List<String>) -> Unit,
 ) {
     // Cópia local para o arrasto ser fluido; só se grava quando se larga o cartão.
@@ -194,6 +221,7 @@ private fun PcList(
                     onDuplicate = { onDuplicate(pc) },
                     onDelete = { onDelete(pc) },
                     onToggleFavorite = { onToggleFavorite(pc) },
+                    onCycleMode = { onCycleMode(pc) },
                     dragHandle = {
                         IconButton(
                             onClick = {},
@@ -220,6 +248,7 @@ private fun PcCard(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onCycleMode: () -> Unit,
     dragHandle: @Composable () -> Unit,
 ) {
     val cor = Color(pc.color)
@@ -269,6 +298,13 @@ private fun PcCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (pc.remoteMode != RemoteMode.NONE) {
+                        AssistChip(
+                            onClick = onCycleMode,
+                            label = { Text(modeText(pc), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(28.dp),
+                        )
+                    }
                 }
                 Box {
                     IconButton(onClick = { menu = true }) {
@@ -334,6 +370,16 @@ private fun statusText(s: PcStatus): String = when (s) {
     PcStatus.Checking -> "⏳ A verificar…"
     is PcStatus.Waking -> "🔄 A acordar… ${s.seconds} s"
     PcStatus.Unknown -> "❔ Estado desconhecido"
+    PcStatus.Away -> "🌍 Fora de casa"
+}
+
+private fun modeText(pc: Pc): String {
+    val remoto = if (pc.remoteMode == RemoteMode.ROUTER) "router" else "Home Assistant"
+    return when (pc.forceMode) {
+        ForceMode.AUTO -> "Modo: automático"
+        ForceMode.LOCAL -> "Modo: sempre em casa"
+        ForceMode.REMOTE -> "Modo: sempre fora ($remoto)"
+    }
 }
 
 @Composable

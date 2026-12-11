@@ -32,6 +32,20 @@ import android.content.ComponentName
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import pt.micka.wakemypc.data.AppSettings
+import pt.micka.wakemypc.data.Backup
+import pt.micka.wakemypc.data.ForceMode
+import pt.micka.wakemypc.data.RemoteMode
+import pt.micka.wakemypc.data.SecretStore
+import pt.micka.wakemypc.data.SettingsRepository
+import pt.micka.wakemypc.data.displayName
+import pt.micka.wakemypc.wol.Home
+import pt.micka.wakemypc.wol.MacAddress
+import java.util.UUID
 
 /** Estado de um PC, tal como aparece no cartão. */
 sealed interface PcStatus {
@@ -41,6 +55,8 @@ sealed interface PcStatus {
     data object Online : PcStatus
     data object Offline : PcStatus
     data class Waking(val seconds: Int) : PcStatus
+    /** Fora da rede de casa: não dá para verificar. */
+    data object Away : PcStatus
 }
 
 /** Mensagem para a snackbar. [vibrate] pede uma vibração curta (PC acordou). */
@@ -49,6 +65,11 @@ data class UiMessage(val text: String, val vibrate: Boolean = false)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = PcRepository(app)
+    private val settingsRepo = SettingsRepository(app)
+    private val secrets = SecretStore(app)
+
+    val settings: StateFlow<AppSettings> =
+        settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
     /** `null` enquanto carrega. */
     val pcs: StateFlow<List<Pc>?> = repo.pcs.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -84,18 +105,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Lista ----------
 
-    fun save(pc: Pc) = viewModelScope.launch {
+    /** Grava o PC e o URL do webhook (cifrado, só se o modo for Home Assistant). */
+    fun save(pc: Pc, webhook: String) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            secrets.setWebhook(pc.id, webhook.takeIf { pc.remoteMode == RemoteMode.HOME_ASSISTANT })
+        }
         repo.save(pc)
         refresh(pc)
     }
 
+    /** URL do webhook de um PC (decifrado). */
+    fun webhookFor(id: String): String = secrets.webhook(id)
+
     fun delete(pc: Pc) = viewModelScope.launch {
         wakeJobs.remove(pc.id)?.cancel()
         repo.delete(pc.id)
+        withContext(Dispatchers.IO) { secrets.setWebhook(pc.id, null) }
         _status.update { it - pc.id }
     }
 
-    fun duplicate(pc: Pc) = viewModelScope.launch { repo.duplicate(pc.id) }
+    fun duplicate(pc: Pc) = viewModelScope.launch {
+        val copia = pc.copy(id = UUID.randomUUID().toString(), name = "${pc.name} (cópia)")
+        withContext(Dispatchers.IO) {
+            secrets.webhook(pc.id).takeIf { it.isNotBlank() }?.let { secrets.setWebhook(copia.id, it) }
+        }
+        repo.insertAfter(pc.id, copia)
+    }
+
+    /** Cartão: Auto → Casa → Fora → Auto. */
+    fun cycleForceMode(pc: Pc) = viewModelScope.launch {
+        val proximo = ForceMode.entries[(pc.forceMode.ordinal + 1) % ForceMode.entries.size]
+        repo.save(pc.copy(forceMode = proximo))
+    }
 
     fun toggleFavorite(pc: Pc) = viewModelScope.launch { repo.save(pc.copy(favorite = !pc.favorite)) }
 
@@ -124,6 +165,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             setStatus(pc.id, PcStatus.Unknown)
             return
         }
+        if (!Home.isHome(getApplication(), pc, settings.value.homeSsid)) {
+            setStatus(pc.id, PcStatus.Away)
+            return
+        }
         setStatus(pc.id, PcStatus.Checking)
         val online = StatusChecker.isOnline(pc.host)
         if (wakeJobs[pc.id]?.isActive == true) return // entretanto começou a acordar
@@ -140,10 +185,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun doWake(pc: Pc) {
-        val nome = pc.name.ifBlank { "PC" }
+        val nome = pc.displayName
         when (val r = Waker.send(getApplication(), pc)) {
             is WakeResult.Error -> return say(r.message)
-            WakeResult.Sent -> Unit
+            is WakeResult.Sent -> if (r.remote) {
+                // Fora de casa não há como verificar o PC: fica só a confirmação do envio.
+                setStatus(pc.id, PcStatus.Away)
+                return say(r.message)
+            }
         }
         if (pc.host.isBlank()) {
             say("📨 Pacote mágico enviado para «$nome». Configura o IP do PC para ver quando liga.")
@@ -190,9 +239,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Definições ----------
+
+    fun setMaterialYou(v: Boolean) = viewModelScope.launch { settingsRepo.setMaterialYou(v) }
+
+    fun setHomeSsid(v: String) = viewModelScope.launch { settingsRepo.setHomeSsid(v) }
+
+    // ---------- Importar / exportar ----------
+
+    /** JSON com a lista de PCs; os URLs dos webhooks só vão se [includeWebhooks]. */
+    suspend fun exportJson(includeWebhooks: Boolean): String = withContext(Dispatchers.IO) {
+        val lista = pcs.filterNotNull().first()
+        val webhooks = if (includeWebhooks) {
+            lista.associate { it.id to secrets.webhook(it.id) }.filterValues { it.isNotBlank() }
+        } else {
+            emptyMap()
+        }
+        exportJsonFormat.encodeToString(Backup(pcs = lista, webhooks = webhooks))
+    }
+
+    fun importJson(texto: String) = viewModelScope.launch {
+        val backup = try {
+            PcRepository.json.decodeFromString<Backup>(texto)
+        } catch (_: Exception) {
+            return@launch say("Ficheiro inválido: não é uma exportação do Wake My PC.")
+        }
+        val validos = backup.pcs.filter { it.id.isNotBlank() && MacAddress.isValid(it.mac) }
+        if (validos.isEmpty()) return@launch say("O ficheiro não tem PCs válidos.")
+        withContext(Dispatchers.IO) {
+            backup.webhooks.forEach { (id, url) -> if (validos.any { it.id == id }) secrets.setWebhook(id, url) }
+        }
+        repo.merge(validos)
+        say("📥 Importados ${validos.size} PC(s).")
+        refreshAll()
+    }
+
+    fun notify(texto: String) = viewModelScope.launch { say(texto) }
+
     private suspend fun say(texto: String) = _messages.send(UiMessage(texto))
 
     companion object {
         const val WAKE_TIMEOUT_S = 90
+        private val exportJsonFormat = Json {
+            prettyPrint = true
+            encodeDefaults = true
+        }
     }
 }

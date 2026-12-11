@@ -29,7 +29,21 @@ data class Pc(
     /** Password SecureOn opcional (6 bytes, mesmo formato de um MAC). */
     val secureOn: String = "",
     val favorite: Boolean = false,
+    /** Como acordar fora de casa. O URL do webhook NÃO fica aqui: está cifrado no [SecretStore]. */
+    val remoteMode: RemoteMode = RemoteMode.NONE,
+    /** Modo router: IP público ou DDNS (ex.: micka.duckdns.org). */
+    val remoteHost: String = "",
+    /** Modo router: porta UDP reencaminhada no router. */
+    val remotePort: Int = 9,
+    /** Forçar o modo no cartão: automático, sempre em casa ou sempre fora. */
+    val forceMode: ForceMode = ForceMode.AUTO,
 )
+
+@Serializable
+enum class RemoteMode { NONE, ROUTER, HOME_ASSISTANT }
+
+@Serializable
+enum class ForceMode { AUTO, LOCAL, REMOTE }
 
 /** Emojis e cores disponíveis para os cartões. */
 object PcStyle {
@@ -53,5 +67,4 @@ fun List<Pc>.favoritesOrAll(): List<Pc> = filter { it.favorite }.ifEmpty { this 
 /** PC predefinido (tile): o primeiro favorito, ou o primeiro da lista. */
 fun List<Pc>.defaultPc(): Pc? = firstOrNull { it.favorite } ?: firstOrNull()
 
-/** Mensagem curta do resultado de um envio, para toasts. */
-fun Pc.sentMessage(): String = "📨 Pacote enviado para «${name.ifBlank { "PC" }}»"
+val Pc.displayName: String get() = name.ifBlank { "PC" }

@@ -46,7 +46,6 @@ import pt.micka.wakemypc.MainActivity
 import pt.micka.wakemypc.data.Pc
 import pt.micka.wakemypc.data.PcRepository
 import pt.micka.wakemypc.data.favoritesOrAll
-import pt.micka.wakemypc.data.sentMessage
 import pt.micka.wakemypc.wol.WakeResult
 import pt.micka.wakemypc.wol.Waker
 
@@ -131,7 +130,7 @@ class WakeCallback : ActionCallback {
         val id = parameters[PC_ID] ?: return
         val pc = PcRepository(context).pcs.first().firstOrNull { it.id == id } ?: return
         val texto = when (val r = Waker.send(context, pc)) {
-            WakeResult.Sent -> pc.sentMessage()
+            is WakeResult.Sent -> r.message
             is WakeResult.Error -> r.message
         }
         withContext(Dispatchers.Main) {

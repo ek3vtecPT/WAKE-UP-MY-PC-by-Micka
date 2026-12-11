@@ -16,7 +16,6 @@ import pt.micka.wakemypc.MainActivity
 import pt.micka.wakemypc.data.Pc
 import pt.micka.wakemypc.data.PcRepository
 import pt.micka.wakemypc.data.defaultPc
-import pt.micka.wakemypc.data.sentMessage
 import pt.micka.wakemypc.wol.WakeResult
 import pt.micka.wakemypc.wol.Waker
 
@@ -44,9 +43,9 @@ class WakeTileService : TileService() {
         scope.launch {
             atualizar("A enviar…")
             when (val r = Waker.send(applicationContext, alvo)) {
-                WakeResult.Sent -> {
+                is WakeResult.Sent -> {
                     atualizar("Enviado ✓")
-                    Toast.makeText(applicationContext, alvo.sentMessage(), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(applicationContext, r.message, Toast.LENGTH_SHORT).show()
                 }
                 is WakeResult.Error -> {
                     atualizar("Erro")

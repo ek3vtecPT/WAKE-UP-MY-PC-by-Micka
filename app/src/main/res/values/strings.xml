@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Wake My PC</string>
+    <string name="widget_description">Acorda os teus PCs favoritos com um toque</string>
+    <string name="tile_label">Acordar PC</string>
 </resources>

@@ -262,7 +262,7 @@ fun PcEditScreen(
             )
             LinhaSwitch(
                 titulo = "Favorito",
-                subtitulo = "Aparece primeiro nos atalhos e no widget (próximas versões)",
+                subtitulo = "Aparece no widget e nos atalhos; o primeiro favorito é o PC do tile",
                 checked = favorito,
                 onChange = { favorito = it },
             )

@@ -46,3 +46,12 @@ object PcStyle {
         0xFF475569, // cinzento
     )
 }
+
+/** Favoritos, ou todos os PCs se não houver nenhum favorito. */
+fun List<Pc>.favoritesOrAll(): List<Pc> = filter { it.favorite }.ifEmpty { this }
+
+/** PC predefinido (tile): o primeiro favorito, ou o primeiro da lista. */
+fun List<Pc>.defaultPc(): Pc? = firstOrNull { it.favorite } ?: firstOrNull()
+
+/** Mensagem curta do resultado de um envio, para toasts. */
+fun Pc.sentMessage(): String = "📨 Pacote enviado para «${name.ifBlank { "PC" }}»"

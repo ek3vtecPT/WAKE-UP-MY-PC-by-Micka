@@ -21,12 +21,17 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import pt.micka.wakemypc.data.Pc
 import pt.micka.wakemypc.data.PcRepository
-import pt.micka.wakemypc.wol.Ipv4
-import pt.micka.wakemypc.wol.LocalNetworks
-import pt.micka.wakemypc.wol.MacAddress
-import pt.micka.wakemypc.wol.MagicPacket
 import pt.micka.wakemypc.wol.StatusChecker
-import pt.micka.wakemypc.wol.WolSender
+import pt.micka.wakemypc.wol.WakeResult
+import pt.micka.wakemypc.wol.Waker
+import pt.micka.wakemypc.shortcuts.Shortcuts
+import pt.micka.wakemypc.tile.WakeTileService
+import pt.micka.wakemypc.widget.WakeWidget
+import androidx.glance.appwidget.updateAll
+import android.content.ComponentName
+import android.service.quicksettings.TileService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Estado de um PC, tal como aparece no cartão. */
 sealed interface PcStatus {
@@ -64,6 +69,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             pcs.filterNotNull().first()
             refreshAll()
+        }
+        // Mantém o widget, o tile e os atalhos em sintonia com a lista.
+        viewModelScope.launch(Dispatchers.Default) {
+            pcs.filterNotNull().distinctUntilChanged().collect { lista ->
+                runCatching { Shortcuts.update(app, lista) }
+                runCatching { WakeWidget().updateAll(app) }
+                runCatching {
+                    TileService.requestListeningState(app, ComponentName(app, WakeTileService::class.java))
+                }
+            }
         }
     }
 
@@ -126,40 +141,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun doWake(pc: Pc) {
         val nome = pc.name.ifBlank { "PC" }
-
-        val mac = MacAddress.normalize(pc.mac)
-            ?: return say("O MAC de «$nome» é inválido. Edita o PC e corrige-o.")
-        val secureOn = pc.secureOn.takeIf { it.isNotBlank() }
-        if (secureOn != null && !MacAddress.isValid(secureOn)) {
-            return say("A password SecureOn de «$nome» é inválida (são 6 bytes, ex.: 01:02:03:04:05:06).")
+        when (val r = Waker.send(getApplication(), pc)) {
+            is WakeResult.Error -> return say(r.message)
+            WakeResult.Sent -> Unit
         }
-
-        // Destinos: broadcast da sub-rede + 255.255.255.255.
-        val destinos = linkedSetOf<String>()
-        if (pc.autoBroadcast) {
-            val rede = LocalNetworks.current(getApplication())
-                ?: return say("Sem Wi-Fi: liga-te à rede de casa para acordar «$nome».")
-            rede.broadcast?.let(destinos::add)
-        } else {
-            if (!Ipv4.isValid(pc.broadcast)) return say("O broadcast de «$nome» é inválido (ex.: 192.168.1.255).")
-            destinos += pc.broadcast.trim()
-        }
-        destinos += "255.255.255.255"
-
-        val portas = if (pc.bothPorts) listOf(9, 7) else listOf(pc.port)
-
-        try {
-            WolSender.send(destinos, portas, MagicPacket.build(mac, secureOn))
-        } catch (e: Exception) {
-            return say("Não foi possível enviar o pacote: ${e.message ?: e.javaClass.simpleName}")
-        }
-
         if (pc.host.isBlank()) {
             say("📨 Pacote mágico enviado para «$nome». Configura o IP do PC para ver quando liga.")
             return
         }
-
         acompanhar(pc, nome)
+    }
+
+    /** Usado pelos atalhos da app: acorda o PC com este id (espera que a lista carregue). */
+    fun wakeById(id: String) {
+        viewModelScope.launch {
+            val pc = pcs.filterNotNull().first().firstOrNull { it.id == id }
+            if (pc == null) say("Esse PC já não existe.") else wake(pc)
+        }
     }
 
     /** Verifica o PC a cada ~2,5 s durante até 90 s, mostrando o tempo decorrido. */

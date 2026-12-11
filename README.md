@@ -12,16 +12,16 @@ App Android pequena e rápida para **acordar PCs por Wake-on-LAN** com um toque 
 | Versão | Conteúdo | Estado |
 |---|---|---|
 | **1.0** | Lista de PCs (adicionar, editar, duplicar, apagar, reordenar), acordar em casa, estado ligado/desligado, build no GitHub Actions | ✅ |
-| 1.01 | Widget (Glance), tile nas Definições Rápidas, atalhos da app | por fazer |
+| **1.01** | Widget (Glance), tile nas Definições Rápidas, atalhos da app | ✅ |
 | 1.02 | Fora de casa (router + Home Assistant), importar/exportar JSON, ecrã Ajuda, escolha de tema | por fazer |
 
 ## Descarregar o APK
 
 1. Vai a **Actions → Build APK** e abre a execução mais recente (verde ✅).
-2. Em **Artifacts**, descarrega `WakeMyPC-v1.0` (é um `.zip` com o APK).
+2. Em **Artifacts**, descarrega `WakeMyPC-v1.01` (é um `.zip` com o APK).
 3. Para uma versão "oficial", cria uma tag (`git tag v1.0 && git push origin v1.0`): o Actions cria uma **Release** com o APK anexado.
 
-Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.0-debug.apk`), que se instala normalmente.
+Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.01-debug.apk`), que se instala normalmente.
 
 ## Como funciona
 
@@ -30,6 +30,14 @@ Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.0-debug.apk`
 - **Estado:** ligação TCP rápida às portas 3389 (RDP), 445 (SMB) e 135 (RPC); um "ligação recusada" também conta como ligado. Ping só como alternativa.
 - Depois de acordar, verifica a cada ~2,5 s durante até 90 s e mostra "✅ PC ligado em 23 s" com vibração curta.
 - Atualiza ao abrir a app e ao puxar a lista para baixo. Nada corre em segundo plano.
+
+## Atalhos rápidos (v1.01)
+
+- **Widget:** pressão longa no ecrã principal → Widgets → *Wake My PC*. Mostra um botão "Acordar" por PC **favorito** (ou todos, se não marcaste nenhum). Só envia o pacote (não fica a verificar), para ser instantâneo.
+- **Tile nas Definições Rápidas:** puxa a barra de notificações → editar (lápis) → arrasta *Acordar PC*. Acorda o **PC predefinido**: o primeiro favorito, ou o primeiro da lista.
+- **Atalhos da app:** pressão longa no ícone da app → um atalho por PC favorito (até 4). Abre a app e acorda o PC com o progresso visível.
+
+Marca os favoritos no menu ⋮ de cada cartão ou no ecrã de edição.
 
 ## Preparar o PC (Windows)
 
@@ -87,11 +95,15 @@ app/src/main/java/pt/micka/wakemypc/
 ├── data/
 │   ├── Pc.kt                # modelo do PC + emojis/cores
 │   └── PcRepository.kt      # DataStore (JSON)
+├── widget/WakeWidget.kt     # widget Glance + ação "Acordar"
+├── tile/WakeTileService.kt  # tile das Definições Rápidas
+├── shortcuts/Shortcuts.kt   # atalhos da app (pressão longa no ícone)
 ├── wol/
 │   ├── MacAddress.kt        # validação/normalização do MAC
 │   ├── MagicPacket.kt       # montagem do pacote
 │   ├── Ipv4.kt              # máscaras e broadcast
 │   ├── LocalNetwork.kt      # rede Wi-Fi/cabo atual
+│   ├── Waker.kt             # valida o PC e envia (partilhado por todos)
 │   ├── WolSender.kt         # envio UDP
 │   └── StatusChecker.kt     # ligado/desligado (TCP + ping)
 └── ui/

@@ -1,17 +1,13 @@
 package pt.micka.wakemypc.wol
 
 import android.content.Context
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.Pc
 import pt.micka.wakemypc.data.RemoteMode
 import pt.micka.wakemypc.data.SecretStore
 import pt.micka.wakemypc.data.SettingsRepository
 import pt.micka.wakemypc.data.displayName
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Resultado de um envio. [remote] = foi pelo router ou pelo Home Assistant. */
 sealed interface WakeResult {
@@ -95,33 +91,7 @@ object Waker {
     private suspend fun homeAssistant(context: Context, pc: Pc, nome: String): WakeResult {
         val url = SecretStore(context).webhook(pc.id)
         if (url.isBlank()) return WakeResult.Error("Falta o URL do webhook do Home Assistant de «$nome».")
-        return withContext(Dispatchers.IO) {
-            var ligacao: HttpURLConnection? = null
-            try {
-                ligacao = (URL(url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                }
-                ligacao.outputStream.use { it.write("""{"source":"wakemypc"}""".toByteArray()) }
-                val codigo = ligacao.responseCode
-                if (codigo in 200..299) {
-                    WakeResult.Sent("🏠 Pedido enviado ao Home Assistant para acordar «$nome»", remote = true)
-                } else {
-                    WakeResult.Error("O Home Assistant respondeu com o código $codigo. Verifica o webhook.")
-                }
-            } catch (_: java.net.UnknownHostException) {
-                WakeResult.Error("Sem ligação ao Home Assistant (endereço não encontrado ou sem Internet).")
-            } catch (_: java.net.SocketTimeoutException) {
-                WakeResult.Error("O Home Assistant não respondeu a tempo.")
-            } catch (e: Exception) {
-                // Nunca mostrar a mensagem original: pode conter o URL do webhook.
-                WakeResult.Error("Erro ao contactar o Home Assistant (${e.javaClass.simpleName}).")
-            } finally {
-                ligacao?.disconnect()
-            }
-        }
+        return Webhook.post(url)?.let { WakeResult.Error(it) }
+            ?: WakeResult.Sent("🏠 Pedido enviado ao Home Assistant para acordar «$nome»", remote = true)
     }
 }

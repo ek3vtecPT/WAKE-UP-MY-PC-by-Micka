@@ -63,13 +63,13 @@ class MainActivity : ComponentActivity() {
                             // O PC deixou de existir (ex.: apagado): volta à lista.
                             if (pcs != null) LaunchedEffect(Unit) { voltar() }
                         } else {
-                            val webhook = remember(pc.id) { vm.webhookFor(pc.id) }
+                            val segredos = remember(pc.id) { vm.secretsFor(pc.id) }
                             PcEditScreen(
                                 initial = pc,
-                                initialWebhook = webhook,
+                                initialSecrets = segredos,
                                 isNew = ecra == NOVO,
-                                onSave = { editado, url ->
-                                    vm.save(editado, url)
+                                onSave = { editado, novosSegredos ->
+                                    vm.save(editado, novosSegredos)
                                     voltar()
                                 },
                                 onCancel = voltar,

@@ -14,14 +14,15 @@ App Android pequena e rápida para **acordar PCs por Wake-on-LAN** com um toque 
 | **1.0** | Lista de PCs (adicionar, editar, duplicar, apagar, reordenar), acordar em casa, estado ligado/desligado, build no GitHub Actions | ✅ |
 | **1.01** | Widget (Glance), tile nas Definições Rápidas, atalhos da app | ✅ |
 | **1.02** | Fora de casa (router + Home Assistant), importar/exportar JSON, ecrã Ajuda, escolha de tema | ✅ |
+| **1.03** | Botão **💤 Suspender** (agente no PC ou Home Assistant) + pasta `pc-agent` para preparar o PC | ✅ |
 
 ## Descarregar o APK
 
 1. Vai a **Actions → Build APK** e abre a execução mais recente (verde ✅).
-2. Em **Artifacts**, descarrega `WakeMyPC-v1.02` (é um `.zip` com o APK).
-3. Para uma versão "oficial", cria uma tag (`git tag v1.02 && git push origin v1.02`): o Actions cria uma **Release** com o APK anexado.
+2. Em **Artifacts**, descarrega `WakeMyPC-v1.03` (é um `.zip` com o APK).
+3. Para uma versão "oficial", cria uma tag (`git tag v1.03 && git push origin v1.03`): o Actions cria uma **Release** com o APK anexado.
 
-Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.02-debug.apk`), que se instala normalmente.
+Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.03-debug.apk`), que se instala normalmente.
 
 ## Como funciona
 
@@ -38,6 +39,36 @@ Sem keystore configurada é gerado o **APK de debug** (`WakeMyPC-v1.02-debug.apk
 - **Atalhos da app:** pressão longa no ícone da app → um atalho por PC favorito (até 4). Abre a app e acorda o PC com o progresso visível.
 
 Marca os favoritos no menu ⋮ de cada cartão ou no ecrã de edição.
+
+## Suspender o PC (v1.03)
+
+Cada cartão pode ter um botão **💤 Suspender** (com confirmação). Depois de enviar o pedido, a app espera até o PC deixar de responder e mostra "💤 PC suspenso em 8 s".
+
+O Windows não aceita, sozinho, ordens de suspensão pela rede. Por isso há duas formas:
+
+1. **Agente no PC** (recomendado; só na rede de casa). Na pasta [`pc-agent`](pc-agent/README.md), faz duplo clique em **`Preparar-PC.cmd`**. Este instalador:
+   - configura o Wake-on-LAN no Windows;
+   - instala um pequeno agente (PowerShell, arranca com o Windows);
+   - mostra a **chave** a pôr na app.
+
+   Os pedidos são assinados com HMAC-SHA256 e a chave nunca passa pela rede. Nos portáteis Lenovo com *Modern Standby*, o agente **hiberna** em vez de suspender: é dessa forma que o WoL funciona.
+2. **Home Assistant**: um webhook que suspende o PC, por exemplo com o [HASS.Agent](https://github.com/hass-agent/HASS.Agent) no PC (comando *Sleep*). Funciona também fora de casa. Automação de exemplo:
+
+```yaml
+alias: Suspender PC do escritório (Wake My PC)
+triggers:
+  - trigger: webhook
+    webhook_id: suspender_pc_escritorio_xyz123
+    allowed_methods: [POST]
+    local_only: false
+actions:
+  - action: button.press
+    target:
+      entity_id: button.pc_escritorio_sleep   # botão criado pelo HASS.Agent
+mode: single
+```
+
+Com o agente instalado, a app também usa a porta do agente para saber se o PC está ligado. Isto funciona mesmo no Windows Home, que não tem RDP.
 
 ## Fora de casa (v1.02)
 
@@ -113,6 +144,9 @@ Claro/escuro automático. Por defeito usa as cores do sistema (Material You, And
 
 ## Preparar o PC (Windows)
 
+> **Lenovo / atalho:** o `pc-agent/Preparar-PC.cmd` faz automaticamente os passos 2, 3 e 5 (e instala o agente de suspensão). Só a BIOS fica à mão: vê [pc-agent/README.md](pc-agent/README.md).
+
+
 1. **BIOS/UEFI**
    - Ativar *Wake on LAN* / *Power On by PCI-E* / *Resume by LAN* (o nome muda com a marca).
    - Desativar *ErP* / *EuP* / *Deep Sleep*, que cortam a energia à placa de rede.
@@ -162,6 +196,7 @@ Nota: o APK de debug e o de release têm `applicationId` diferentes, por isso fi
 ## Estrutura
 
 ```
+pc-agent/                    # lado do Windows: Preparar-PC.cmd, agente, desinstalar
 app/src/main/java/pt/micka/wakemypc/
 ├── MainActivity.kt          # única Activity: lista ↔ edição
 ├── data/
@@ -181,6 +216,9 @@ app/src/main/java/pt/micka/wakemypc/
 │   ├── Waker.kt             # escolhe casa/router/HA e envia (partilhado por todos)
 │   ├── Home.kt              # "estou em casa?" (SSID ou sub-rede)
 │   ├── WolSender.kt         # envio UDP
+│   ├── Sleeper.kt           # pedido de suspensão (agente ou HA)
+│   ├── SleepProtocol.kt     # protocolo assinado do agente
+│   ├── Webhook.kt           # chamadas ao Home Assistant
 │   └── StatusChecker.kt     # ligado/desligado (TCP + ping)
 └── ui/
     ├── MainViewModel.kt
@@ -191,4 +229,4 @@ app/src/main/java/pt/micka/wakemypc/
     └── theme/Theme.kt
 ```
 
-Testes unitários em `app/src/test` (pacote, MAC, broadcast e formato de exportação): `./gradlew testDebugUnitTest`.
+Testes unitários em `app/src/test` (pacote, MAC, broadcast, formato de exportação e protocolo do agente): `./gradlew testDebugUnitTest`.

@@ -37,7 +37,14 @@ data class Pc(
     val remotePort: Int = 9,
     /** Forçar o modo no cartão: automático, sempre em casa ou sempre fora. */
     val forceMode: ForceMode = ForceMode.AUTO,
+    /** Como suspender o PC: agente no PC (rede local) ou webhook do Home Assistant. */
+    val sleepMode: SleepMode = SleepMode.NONE,
+    /** Porta TCP do agente no PC. */
+    val agentPort: Int = 47999,
 )
+
+@Serializable
+enum class SleepMode { NONE, AGENT, HOME_ASSISTANT }
 
 @Serializable
 enum class RemoteMode { NONE, ROUTER, HOME_ASSISTANT }
@@ -68,3 +75,6 @@ fun List<Pc>.favoritesOrAll(): List<Pc> = filter { it.favorite }.ifEmpty { this 
 fun List<Pc>.defaultPc(): Pc? = firstOrNull { it.favorite } ?: firstOrNull()
 
 val Pc.displayName: String get() = name.ifBlank { "PC" }
+
+/** Portas extra para ver se o PC está ligado: a do agente responde mesmo com a firewall do Windows fechada. */
+val Pc.statusPorts: List<Int> get() = if (sleepMode == SleepMode.AGENT) listOf(agentPort) else emptyList()

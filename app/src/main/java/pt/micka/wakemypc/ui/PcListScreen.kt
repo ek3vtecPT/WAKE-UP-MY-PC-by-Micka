@@ -43,6 +43,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -73,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.Pc
 import pt.micka.wakemypc.data.RemoteMode
+import pt.micka.wakemypc.data.SleepMode
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -99,6 +101,7 @@ fun PcListScreen(
     }
 
     var aApagar by remember { mutableStateOf<Pc?>(null) }
+    var aSuspender by remember { mutableStateOf<Pc?>(null) }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -158,6 +161,7 @@ fun PcListScreen(
                     pcs = lista,
                     status = status,
                     onWake = vm::wake,
+                    onSleep = { aSuspender = it },
                     onEdit = onEdit,
                     onDuplicate = { vm.duplicate(it) },
                     onDelete = { aApagar = it },
@@ -167,6 +171,21 @@ fun PcListScreen(
                 )
             }
         }
+    }
+
+    aSuspender?.let { pc ->
+        AlertDialog(
+            onDismissRequest = { aSuspender = null },
+            title = { Text("Suspender «${pc.name}»?") },
+            text = { Text("O PC vai entrar em suspensão. Trabalho não guardado fica em memória, mas guarda-o por precaução.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.sleep(pc)
+                    aSuspender = null
+                }) { Text("💤 Suspender") }
+            },
+            dismissButton = { TextButton(onClick = { aSuspender = null }) { Text("Cancelar") } },
+        )
     }
 
     aApagar?.let { pc ->
@@ -190,6 +209,7 @@ private fun PcList(
     pcs: List<Pc>,
     status: Map<String, PcStatus>,
     onWake: (Pc) -> Unit,
+    onSleep: (Pc) -> Unit,
     onEdit: (Pc) -> Unit,
     onDuplicate: (Pc) -> Unit,
     onDelete: (Pc) -> Unit,
@@ -217,6 +237,7 @@ private fun PcList(
                     status = status[pc.id] ?: PcStatus.Unknown,
                     dragging = aArrastar,
                     onWake = { onWake(pc) },
+                    onSleep = { onSleep(pc) },
                     onEdit = { onEdit(pc) },
                     onDuplicate = { onDuplicate(pc) },
                     onDelete = { onDelete(pc) },
@@ -244,6 +265,7 @@ private fun PcCard(
     status: PcStatus,
     dragging: Boolean,
     onWake: () -> Unit,
+    onSleep: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
@@ -253,6 +275,7 @@ private fun PcCard(
 ) {
     val cor = Color(pc.color)
     val aAcordar = status is PcStatus.Waking
+    val ocupado = aAcordar || status is PcStatus.Sleeping
     var menu by remember { mutableStateOf(false) }
 
     Card(
@@ -349,16 +372,30 @@ private fun PcCard(
                 Spacer(Modifier.height(10.dp))
             }
 
-            Button(
-                onClick = onWake,
-                enabled = !aAcordar,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = cor, contentColor = Color.White),
-            ) {
-                Text(
-                    if (aAcordar) "A acordar…" else "⚡ Acordar",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onWake,
+                    enabled = !ocupado,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = cor, contentColor = Color.White),
+                ) {
+                    Text(
+                        if (aAcordar) "A acordar…" else "⚡ Acordar",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (pc.sleepMode != SleepMode.NONE) {
+                    OutlinedButton(
+                        onClick = onSleep,
+                        enabled = !ocupado,
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        Text(
+                            if (status is PcStatus.Sleeping) "💤 …" else "💤 Suspender",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                }
             }
         }
     }
@@ -369,6 +406,7 @@ private fun statusText(s: PcStatus): String = when (s) {
     PcStatus.Offline -> "⚪ Desligado"
     PcStatus.Checking -> "⏳ A verificar…"
     is PcStatus.Waking -> "🔄 A acordar… ${s.seconds} s"
+    is PcStatus.Sleeping -> "💤 A suspender… ${s.seconds} s"
     PcStatus.Unknown -> "❔ Estado desconhecido"
     PcStatus.Away -> "🌍 Fora de casa"
 }

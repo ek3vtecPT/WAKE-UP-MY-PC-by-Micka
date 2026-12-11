@@ -19,7 +19,8 @@ object StatusChecker {
     /** RDP, SMB e RPC: pelo menos uma costuma responder num Windows ligado. */
     val PORTAS = listOf(3389, 445, 135)
 
-    suspend fun isOnline(host: String, timeoutMs: Int = 800): Boolean = withContext(Dispatchers.IO) {
+    /** [extraPorts]: portas a mais a testar (ex.: a do agente Wake My PC). */
+    suspend fun isOnline(host: String, extraPorts: List<Int> = emptyList(), timeoutMs: Int = 800): Boolean = withContext(Dispatchers.IO) {
         if (host.isBlank()) return@withContext false
         val endereco = try {
             InetAddress.getByName(host.trim())
@@ -28,7 +29,7 @@ object StatusChecker {
         }
 
         val porTcp = coroutineScope {
-            PORTAS.map { porta -> async { tcp(endereco, porta, timeoutMs) } }.awaitAll().any { it }
+            (PORTAS + extraPorts).distinct().map { porta -> async { tcp(endereco, porta, timeoutMs) } }.awaitAll().any { it }
         }
         porTcp || ping(endereco, timeoutMs)
     }

@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.Pc
+import pt.micka.wakemypc.data.PcSecrets
+import pt.micka.wakemypc.data.SleepMode
+import pt.micka.wakemypc.wol.SleepProtocol
 import pt.micka.wakemypc.data.RemoteMode
 import pt.micka.wakemypc.data.PcStyle
 import pt.micka.wakemypc.wol.Ipv4
@@ -67,9 +70,9 @@ import pt.micka.wakemypc.wol.MacAddress
 @Composable
 fun PcEditScreen(
     initial: Pc,
-    initialWebhook: String,
+    initialSecrets: PcSecrets,
     isNew: Boolean,
-    onSave: (Pc, String) -> Unit,
+    onSave: (Pc, PcSecrets) -> Unit,
     onCancel: () -> Unit,
 ) {
     var nome by rememberSaveable { mutableStateOf(initial.name) }
@@ -86,7 +89,11 @@ fun PcEditScreen(
     var modoRemoto by rememberSaveable { mutableStateOf(initial.remoteMode) }
     var remoteHost by rememberSaveable { mutableStateOf(initial.remoteHost) }
     var remotePort by rememberSaveable { mutableStateOf(initial.remotePort.toString()) }
-    var webhook by rememberSaveable { mutableStateOf(initialWebhook) }
+    var webhook by rememberSaveable { mutableStateOf(initialSecrets.wakeWebhook) }
+    var modoSuspender by rememberSaveable { mutableStateOf(initial.sleepMode) }
+    var chaveAgente by rememberSaveable { mutableStateOf(initialSecrets.agentKey) }
+    var portaAgente by rememberSaveable { mutableStateOf(initial.agentPort.toString()) }
+    var webhookSuspender by rememberSaveable { mutableStateOf(initialSecrets.sleepWebhook) }
     var tentouGuardar by rememberSaveable { mutableStateOf(false) }
 
     // Validação (os erros só aparecem depois de tentar guardar, ou se o campo já tiver texto inválido).
@@ -101,7 +108,15 @@ fun PcEditScreen(
     val erroRemoteHost = if (modoRemoto == RemoteMode.ROUTER && remoteHost.isBlank()) "Indica o IP público ou o DDNS" else null
     val erroRemotePort = if (modoRemoto == RemoteMode.ROUTER && remotePort.toIntOrNull() !in 1..65535) "Porta entre 1 e 65535" else null
     val erroWebhook = if (modoRemoto == RemoteMode.HOME_ASSISTANT && !webhookValido(webhook)) "URL https://… do webhook do Home Assistant" else null
-    val valido = listOf(erroNome, erroMac, erroBroadcast, erroSecureOn, erroRemoteHost, erroRemotePort, erroWebhook).all { it == null }
+    val agente = modoSuspender == SleepMode.AGENT
+    val erroHostAgente = if (agente && host.isBlank()) "Para suspender pelo agente, indica o IP do PC" else null
+    val erroChave = if (agente && !SleepProtocol.isValidKey(chaveAgente)) "Copia a chave que o instalador mostrou no PC" else null
+    val erroPortaAgente = if (agente && portaAgente.toIntOrNull() !in 1..65535) "Porta entre 1 e 65535" else null
+    val erroWebhookSuspender = if (modoSuspender == SleepMode.HOME_ASSISTANT && !webhookValido(webhookSuspender)) "URL https://… do webhook de suspensão" else null
+    val valido = listOf(
+        erroNome, erroMac, erroBroadcast, erroSecureOn, erroRemoteHost, erroRemotePort, erroWebhook,
+        erroHostAgente, erroChave, erroPortaAgente, erroWebhookSuspender,
+    ).all { it == null }
 
     val contexto = LocalContext.current
     val redeAtual = remember { LocalNetworks.current(contexto) }
@@ -127,8 +142,14 @@ fun PcEditScreen(
                 remotePort = remotePort.toIntOrNull() ?: 9,
                 // Sem modo remoto, o cartão volta ao automático.
                 forceMode = if (modoRemoto == RemoteMode.NONE) ForceMode.AUTO else initial.forceMode,
+                sleepMode = modoSuspender,
+                agentPort = portaAgente.toIntOrNull() ?: SleepProtocol.DEFAULT_PORT,
             ),
-            webhook.trim(),
+            PcSecrets(
+                wakeWebhook = webhook.trim(),
+                sleepWebhook = webhookSuspender.trim(),
+                agentKey = SleepProtocol.normalizeKey(chaveAgente),
+            ),
         )
     }
 
@@ -258,7 +279,13 @@ fun PcEditScreen(
                 label = { Text("IP ou nome do PC (opcional)") },
                 placeholder = { Text("192.168.1.50") },
                 singleLine = true,
-                supportingText = { Text("Para saber se o PC está ligado. Reserva este IP no router (DHCP estático).") },
+                isError = tentouGuardar && erroHostAgente != null,
+                supportingText = {
+                    Text(
+                        if (tentouGuardar && erroHostAgente != null) erroHostAgente
+                        else "Para saber se o PC está ligado. Reserva este IP no router (DHCP estático).",
+                    )
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -315,6 +342,63 @@ fun PcEditScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 RemoteMode.NONE -> Unit
+            }
+
+            Secao("Suspender o PC")
+            Text(
+                "Mostra o botão 💤 no cartão. O Windows precisa do agente Wake My PC (pasta pc-agent do projeto) ou de um webhook do Home Assistant.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    SleepMode.NONE to "Desligado",
+                    SleepMode.AGENT to "Agente no PC",
+                    SleepMode.HOME_ASSISTANT to "Home Assistant",
+                ).forEach { (modo, texto) ->
+                    FilterChip(selected = modoSuspender == modo, onClick = { modoSuspender = modo }, label = { Text(texto) })
+                }
+            }
+            when (modoSuspender) {
+                SleepMode.AGENT -> {
+                    OutlinedTextField(
+                        value = chaveAgente,
+                        onValueChange = { chaveAgente = it },
+                        label = { Text("Chave do agente") },
+                        placeholder = { Text("XXXX-XXXX-XXXX-XXXX-XXXX") },
+                        singleLine = true,
+                        isError = mostrar(erroChave, chaveAgente),
+                        supportingText = {
+                            Text(if (mostrar(erroChave, chaveAgente)) erroChave!! else "Mostrada no fim da instalação no PC. Guardada cifrada 🔒")
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = portaAgente,
+                        onValueChange = { v -> portaAgente = v.filter(Char::isDigit).take(5) },
+                        label = { Text("Porta TCP do agente") },
+                        singleLine = true,
+                        isError = erroPortaAgente != null,
+                        supportingText = { Text(erroPortaAgente ?: "${SleepProtocol.DEFAULT_PORT} por defeito") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                SleepMode.HOME_ASSISTANT -> OutlinedTextField(
+                    value = webhookSuspender,
+                    onValueChange = { webhookSuspender = it },
+                    label = { Text("URL do webhook de suspensão") },
+                    placeholder = { Text("https://…/api/webhook/suspender_pc") },
+                    isError = mostrar(erroWebhookSuspender, webhookSuspender),
+                    supportingText = {
+                        Text(if (mostrar(erroWebhookSuspender, webhookSuspender)) erroWebhookSuspender!! else "Guardado cifrado no telemóvel 🔒")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SleepMode.NONE -> Unit
             }
 
             Secao("Avançado")

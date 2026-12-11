@@ -4,11 +4,25 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.serialization.Serializable
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/** Segredos de um PC. Nunca ficam no JSON da lista: só no [SecretStore] (cifrados). */
+@Serializable
+data class PcSecrets(
+    /** Webhook do HA para acordar (fora de casa). */
+    val wakeWebhook: String = "",
+    /** Webhook do HA para suspender. */
+    val sleepWebhook: String = "",
+    /** Chave do agente no PC. */
+    val agentKey: String = "",
+) {
+    val isEmpty: Boolean get() = wakeWebhook.isBlank() && sleepWebhook.isBlank() && agentKey.isBlank()
+}
 
 /**
  * Guarda segredos (URLs dos webhooks do Home Assistant) cifrados com AES-256-GCM,
@@ -22,6 +36,20 @@ class SecretStore(context: Context) {
     fun webhook(pcId: String): String = get("webhook_$pcId").orEmpty()
 
     fun setWebhook(pcId: String, url: String?) = put("webhook_$pcId", url)
+
+    fun load(pcId: String) = PcSecrets(
+        wakeWebhook = webhook(pcId),
+        sleepWebhook = get("sleep_webhook_$pcId").orEmpty(),
+        agentKey = get("agent_key_$pcId").orEmpty(),
+    )
+
+    fun save(pcId: String, s: PcSecrets) {
+        put("webhook_$pcId", s.wakeWebhook)
+        put("sleep_webhook_$pcId", s.sleepWebhook)
+        put("agent_key_$pcId", s.agentKey)
+    }
+
+    fun delete(pcId: String) = save(pcId, PcSecrets())
 
     private fun get(chave: String): String? {
         val guardado = prefs.getString(chave, null) ?: return null

@@ -40,9 +40,13 @@ import pt.micka.wakemypc.data.AppSettings
 import pt.micka.wakemypc.data.Backup
 import pt.micka.wakemypc.data.ForceMode
 import pt.micka.wakemypc.data.RemoteMode
+import pt.micka.wakemypc.data.PcSecrets
 import pt.micka.wakemypc.data.SecretStore
+import pt.micka.wakemypc.data.SleepMode
+import pt.micka.wakemypc.wol.Sleeper
 import pt.micka.wakemypc.data.SettingsRepository
 import pt.micka.wakemypc.data.displayName
+import pt.micka.wakemypc.data.statusPorts
 import pt.micka.wakemypc.wol.Home
 import pt.micka.wakemypc.wol.MacAddress
 import java.util.UUID
@@ -55,6 +59,7 @@ sealed interface PcStatus {
     data object Online : PcStatus
     data object Offline : PcStatus
     data class Waking(val seconds: Int) : PcStatus
+    data class Sleeping(val seconds: Int) : PcStatus
     /** Fora da rede de casa: não dá para verificar. */
     data object Away : PcStatus
 }
@@ -105,29 +110,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Lista ----------
 
-    /** Grava o PC e o URL do webhook (cifrado, só se o modo for Home Assistant). */
-    fun save(pc: Pc, webhook: String) = viewModelScope.launch {
-        withContext(Dispatchers.IO) {
-            secrets.setWebhook(pc.id, webhook.takeIf { pc.remoteMode == RemoteMode.HOME_ASSISTANT })
-        }
+    /** Grava o PC e os segredos (cifrados). Só se guardam os segredos dos modos em uso. */
+    fun save(pc: Pc, s: PcSecrets) = viewModelScope.launch {
+        val usados = PcSecrets(
+            wakeWebhook = s.wakeWebhook.takeIf { pc.remoteMode == RemoteMode.HOME_ASSISTANT }.orEmpty(),
+            sleepWebhook = s.sleepWebhook.takeIf { pc.sleepMode == SleepMode.HOME_ASSISTANT }.orEmpty(),
+            agentKey = s.agentKey.takeIf { pc.sleepMode == SleepMode.AGENT }.orEmpty(),
+        )
+        withContext(Dispatchers.IO) { secrets.save(pc.id, usados) }
         repo.save(pc)
         refresh(pc)
     }
 
-    /** URL do webhook de um PC (decifrado). */
-    fun webhookFor(id: String): String = secrets.webhook(id)
+    /** Segredos de um PC (decifrados), para o ecrã de edição. */
+    fun secretsFor(id: String): PcSecrets = secrets.load(id)
 
     fun delete(pc: Pc) = viewModelScope.launch {
         wakeJobs.remove(pc.id)?.cancel()
         repo.delete(pc.id)
-        withContext(Dispatchers.IO) { secrets.setWebhook(pc.id, null) }
+        withContext(Dispatchers.IO) { secrets.delete(pc.id) }
         _status.update { it - pc.id }
     }
 
     fun duplicate(pc: Pc) = viewModelScope.launch {
         val copia = pc.copy(id = UUID.randomUUID().toString(), name = "${pc.name} (cópia)")
         withContext(Dispatchers.IO) {
-            secrets.webhook(pc.id).takeIf { it.isNotBlank() }?.let { secrets.setWebhook(copia.id, it) }
+            secrets.save(copia.id, secrets.load(pc.id))
         }
         repo.insertAfter(pc.id, copia)
     }
@@ -170,7 +178,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         setStatus(pc.id, PcStatus.Checking)
-        val online = StatusChecker.isOnline(pc.host)
+        val online = StatusChecker.isOnline(pc.host, pc.statusPorts)
         if (wakeJobs[pc.id]?.isActive == true) return // entretanto começou a acordar
         setStatus(pc.id, if (online) PcStatus.Online else PcStatus.Offline)
     }
@@ -201,6 +209,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         acompanhar(pc, nome)
     }
 
+    // ---------- Suspender ----------
+
+    fun sleep(pc: Pc) {
+        if (wakeJobs[pc.id]?.isActive == true) return
+        wakeJobs[pc.id] = viewModelScope.launch { doSleep(pc) }
+    }
+
+    private suspend fun doSleep(pc: Pc) {
+        val nome = pc.displayName
+        when (val r = Sleeper.send(getApplication(), pc)) {
+            is WakeResult.Error -> return say(r.message)
+            is WakeResult.Sent -> if (r.remote || pc.host.isBlank() ||
+                !Home.isHome(getApplication(), pc, settings.value.homeSsid)
+            ) {
+                // Não dá para confirmar (fora de casa ou sem IP): fica só a confirmação do envio.
+                return say(r.message)
+            }
+        }
+        // Espera até o PC deixar de responder (máx. 60 s).
+        val inicio = SystemClock.elapsedRealtime()
+        fun segundos() = ((SystemClock.elapsedRealtime() - inicio) / 1000).toInt()
+        while (segundos() < SLEEP_TIMEOUT_S) {
+            setStatus(pc.id, PcStatus.Sleeping(segundos()))
+            delay(2500)
+            if (!StatusChecker.isOnline(pc.host, pc.statusPorts)) {
+                setStatus(pc.id, PcStatus.Offline)
+                _messages.send(UiMessage("💤 «$nome» suspenso em ${segundos()} s", vibrate = true))
+                return
+            }
+        }
+        setStatus(pc.id, PcStatus.Online)
+        say("O pedido foi aceite mas «$nome» continua ligado. Vê se o PC suporta suspensão (Ajuda).")
+    }
+
     /** Usado pelos atalhos da app: acorda o PC com este id (espera que a lista carregue). */
     fun wakeById(id: String) {
         viewModelScope.launch {
@@ -223,7 +265,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         try {
             while (segundos() < WAKE_TIMEOUT_S) {
-                if (StatusChecker.isOnline(pc.host)) {
+                if (StatusChecker.isOnline(pc.host, pc.statusPorts)) {
                     relogio.cancel()
                     setStatus(pc.id, PcStatus.Online)
                     _messages.send(UiMessage("✅ «$nome» ligado em ${segundos()} s", vibrate = true))
@@ -247,15 +289,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Importar / exportar ----------
 
-    /** JSON com a lista de PCs; os URLs dos webhooks só vão se [includeWebhooks]. */
-    suspend fun exportJson(includeWebhooks: Boolean): String = withContext(Dispatchers.IO) {
+    /** JSON com a lista de PCs; os segredos (webhooks, chaves do agente) só vão se [includeSecrets]. */
+    suspend fun exportJson(includeSecrets: Boolean): String = withContext(Dispatchers.IO) {
         val lista = pcs.filterNotNull().first()
-        val webhooks = if (includeWebhooks) {
-            lista.associate { it.id to secrets.webhook(it.id) }.filterValues { it.isNotBlank() }
+        val segredos = if (includeSecrets) {
+            lista.associate { it.id to secrets.load(it.id) }.filterValues { !it.isEmpty }
         } else {
             emptyMap()
         }
-        exportJsonFormat.encodeToString(Backup(pcs = lista, webhooks = webhooks))
+        exportJsonFormat.encodeToString(Backup(pcs = lista, secrets = segredos))
     }
 
     fun importJson(texto: String) = viewModelScope.launch {
@@ -267,7 +309,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val validos = backup.pcs.filter { it.id.isNotBlank() && MacAddress.isValid(it.mac) }
         if (validos.isEmpty()) return@launch say("O ficheiro não tem PCs válidos.")
         withContext(Dispatchers.IO) {
-            backup.webhooks.forEach { (id, url) -> if (validos.any { it.id == id }) secrets.setWebhook(id, url) }
+            val ids = validos.map { it.id }.toSet()
+            backup.webhooks.forEach { (id, url) -> if (id in ids) secrets.setWebhook(id, url) }
+            backup.secrets.forEach { (id, s) -> if (id in ids) secrets.save(id, s) }
         }
         repo.merge(validos)
         say("📥 Importados ${validos.size} PC(s).")
@@ -280,6 +324,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val WAKE_TIMEOUT_S = 90
+        const val SLEEP_TIMEOUT_S = 60
         private val exportJsonFormat = Json {
             prettyPrint = true
             encodeDefaults = true

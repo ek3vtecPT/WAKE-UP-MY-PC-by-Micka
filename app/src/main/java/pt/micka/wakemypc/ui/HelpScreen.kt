@@ -92,6 +92,37 @@ private val FORA_DE_CASA = listOf(
     ),
 )
 
+private val SUSPENDER = listOf(
+    Passo(
+        "Agente no PC (recomendado)",
+        listOf(
+            "No PC, descarrega o projeto do GitHub, abre a pasta «pc-agent» e faz duplo clique em «Preparar-PC.cmd».",
+            "O instalador configura o Wake-on-LAN do Windows, instala o agente e mostra o MAC, o IP e a CHAVE.",
+            "Na app: editar o PC → «Suspender o PC» → «Agente no PC» → cola a chave. Só funciona no Wi-Fi de casa.",
+            "Nos portáteis Lenovo com «Modern Standby», o botão hiberna em vez de suspender: é assim que o WoL funciona.",
+        ),
+    ),
+    Passo(
+        "Home Assistant",
+        listOf(
+            "Cria um webhook que suspende o PC (ex.: HASS.Agent no PC, comando Sleep) e cola o URL em «Suspender o PC».",
+            "Funciona também fora de casa. Há um exemplo de YAML no README.",
+        ),
+    ),
+)
+
+private val LENOVO = listOf(
+    Passo(
+        "BIOS dos Lenovo (F1 ou F2 no arranque)",
+        listOf(
+            "ThinkPad: Config → Network → «Wake On LAN» = AC Only. Com dock: «Wake On LAN from Dock» = On.",
+            "ThinkCentre: Power → Automatic Power On → «Wake on LAN» = Primary; «Enhanced Power Saving Mode» = Disabled.",
+            "IdeaPad/Legion/Yoga: procura «Wake on LAN» em Configuration (muitos modelos não têm).",
+            "Portáteis: ligados à corrente e com cabo de rede (ou dock com «MAC address pass-through»).",
+        ),
+    ),
+)
+
 private val ATALHOS = listOf(
     Passo(
         "Atalhos rápidos",
@@ -128,6 +159,8 @@ fun HelpScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Seccao("🛠️ Preparar o PC (Windows)", PREPARAR_PC)
+            Seccao("💻 Lenovo", LENOVO)
+            Seccao("💤 Suspender o PC", SUSPENDER)
             Seccao("🌍 Fora de casa", FORA_DE_CASA)
             Seccao("⚡ Widget, tile e atalhos", ATALHOS)
             Text(

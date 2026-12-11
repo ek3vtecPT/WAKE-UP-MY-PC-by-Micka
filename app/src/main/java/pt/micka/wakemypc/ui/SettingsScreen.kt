@@ -166,7 +166,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             ) {
                 Checkbox(checked = incluirWebhooks, onCheckedChange = { incluirWebhooks = it })
                 Column {
-                    Text("Incluir os URLs dos webhooks", style = MaterialTheme.typography.bodyLarge)
+                    Text("Incluir os segredos (webhooks e chaves do agente)", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "Ficam em texto simples no ficheiro: guarda-o num sítio seguro.",
                         style = MaterialTheme.typography.bodySmall,

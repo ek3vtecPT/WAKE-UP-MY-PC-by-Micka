@@ -1,0 +1,300 @@
+package pt.micka.wakemypc.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import pt.micka.wakemypc.data.Pc
+import pt.micka.wakemypc.data.PcStyle
+import pt.micka.wakemypc.wol.Ipv4
+import pt.micka.wakemypc.wol.LocalNetworks
+import pt.micka.wakemypc.wol.MacAddress
+
+/** Ecrã para adicionar ou editar um PC. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PcEditScreen(
+    initial: Pc,
+    isNew: Boolean,
+    onSave: (Pc) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var nome by rememberSaveable { mutableStateOf(initial.name) }
+    var mac by rememberSaveable { mutableStateOf(initial.mac) }
+    var emoji by rememberSaveable { mutableStateOf(initial.emoji) }
+    var cor by rememberSaveable { mutableLongStateOf(initial.color) }
+    var autoBroadcast by rememberSaveable { mutableStateOf(initial.autoBroadcast) }
+    var broadcast by rememberSaveable { mutableStateOf(initial.broadcast) }
+    var porta by rememberSaveable { mutableIntStateOf(initial.port) }
+    var ambasPortas by rememberSaveable { mutableStateOf(initial.bothPorts) }
+    var host by rememberSaveable { mutableStateOf(initial.host) }
+    var secureOn by rememberSaveable { mutableStateOf(initial.secureOn) }
+    var favorito by rememberSaveable { mutableStateOf(initial.favorite) }
+    var tentouGuardar by rememberSaveable { mutableStateOf(false) }
+
+    // Validação (os erros só aparecem depois de tentar guardar, ou se o campo já tiver texto inválido).
+    val erroNome = if (nome.isBlank()) "Dá um nome ao PC" else null
+    val erroMac = when {
+        mac.isBlank() -> "O MAC é obrigatório"
+        !MacAddress.isValid(mac) -> "MAC inválido (ex.: AA:BB:CC:DD:EE:FF)"
+        else -> null
+    }
+    val erroBroadcast = if (!autoBroadcast && !Ipv4.isValid(broadcast)) "Broadcast inválido (ex.: 192.168.1.255)" else null
+    val erroSecureOn = if (secureOn.isNotBlank() && !MacAddress.isValid(secureOn)) "São 6 bytes (ex.: 01:02:03:04:05:06)" else null
+    val valido = listOf(erroNome, erroMac, erroBroadcast, erroSecureOn).all { it == null }
+
+    val contexto = LocalContext.current
+    val redeAtual = remember { LocalNetworks.current(contexto) }
+
+    fun guardar() {
+        tentouGuardar = true
+        if (!valido) return
+        onSave(
+            initial.copy(
+                name = nome.trim(),
+                mac = MacAddress.normalize(mac)!!,
+                emoji = emoji,
+                color = cor,
+                autoBroadcast = autoBroadcast,
+                broadcast = broadcast.trim(),
+                port = porta,
+                bothPorts = ambasPortas,
+                host = host.trim(),
+                secureOn = secureOn.takeIf { it.isNotBlank() }?.let { MacAddress.normalize(it) } ?: "",
+                favorite = favorito,
+            )
+        )
+    }
+
+    fun mostrar(erro: String?, texto: String) = erro != null && (tentouGuardar || texto.isNotBlank())
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (isNew) "Novo PC" else "Editar PC") },
+                navigationIcon = {
+                    IconButton(onClick = onCancel) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = ::guardar) {
+                        Icon(Icons.Default.Check, contentDescription = null)
+                        Text(" Guardar")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = nome,
+                onValueChange = { nome = it },
+                label = { Text("Nome") },
+                placeholder = { Text("PC do escritório") },
+                singleLine = true,
+                isError = tentouGuardar && erroNome != null,
+                supportingText = { if (tentouGuardar && erroNome != null) Text(erroNome) },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = mac,
+                onValueChange = { mac = it },
+                label = { Text("Endereço MAC") },
+                placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                singleLine = true,
+                isError = mostrar(erroMac, mac),
+                supportingText = {
+                    Text(if (mostrar(erroMac, mac)) erroMac!! else "No Windows: ipconfig /all ou getmac /v")
+                },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Secao("Aspeto")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PcStyle.EMOJIS.forEach { e ->
+                    FilterChip(selected = e == emoji, onClick = { emoji = e }, label = { Text(e, fontSize = 20.sp) })
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PcStyle.COLORS.forEach { c ->
+                    val selecionada = c == cor
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .background(Color(c), CircleShape)
+                            .then(
+                                if (selecionada) Modifier.border(BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface), CircleShape)
+                                else Modifier
+                            )
+                            .clickable { cor = c },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selecionada) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Secao("Rede")
+            LinhaSwitch(
+                titulo = "Broadcast automático",
+                subtitulo = redeAtual?.broadcast?.let { "Rede atual: $it" } ?: "Calculado a partir do Wi-Fi a que estiveres ligado",
+                checked = autoBroadcast,
+                onChange = { autoBroadcast = it },
+            )
+            if (!autoBroadcast) {
+                OutlinedTextField(
+                    value = broadcast,
+                    onValueChange = { broadcast = it },
+                    label = { Text("Endereço de broadcast") },
+                    placeholder = { Text(redeAtual?.broadcast ?: "192.168.1.255") },
+                    singleLine = true,
+                    isError = mostrar(erroBroadcast, broadcast),
+                    supportingText = { if (mostrar(erroBroadcast, broadcast)) Text(erroBroadcast!!) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Text("Porta UDP", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(9, 7).forEach { p ->
+                    FilterChip(
+                        selected = porta == p && !ambasPortas,
+                        enabled = !ambasPortas,
+                        onClick = { porta = p },
+                        label = { Text(if (p == 9) "9 (habitual)" else "7") },
+                    )
+                }
+            }
+            LinhaSwitch(
+                titulo = "Enviar nas portas 9 e 7",
+                subtitulo = "Mais fiável se não souberes qual o PC usa",
+                checked = ambasPortas,
+                onChange = { ambasPortas = it },
+            )
+
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("IP ou nome do PC (opcional)") },
+                placeholder = { Text("192.168.1.50") },
+                singleLine = true,
+                supportingText = { Text("Para saber se o PC está ligado. Reserva este IP no router (DHCP estático).") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Secao("Avançado")
+            OutlinedTextField(
+                value = secureOn,
+                onValueChange = { secureOn = it },
+                label = { Text("Password SecureOn (opcional)") },
+                placeholder = { Text("Raramente usada") },
+                singleLine = true,
+                isError = mostrar(erroSecureOn, secureOn),
+                supportingText = { if (mostrar(erroSecureOn, secureOn)) Text(erroSecureOn!!) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LinhaSwitch(
+                titulo = "Favorito",
+                subtitulo = "Aparece primeiro nos atalhos e no widget (próximas versões)",
+                checked = favorito,
+                onChange = { favorito = it },
+            )
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun Secao(titulo: String) {
+    Column {
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        Text(titulo, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun LinhaSwitch(titulo: String, subtitulo: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(titulo, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitulo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
